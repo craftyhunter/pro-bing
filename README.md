@@ -1,6 +1,6 @@
 # pro-bing
-[![PkgGoDev](https://pkg.go.dev/badge/github.com/prometheus-community/pro-bing)](https://pkg.go.dev/github.com/prometheus-community/pro-bing)
-[![Build Status](https://github.com/prometheus-community/pro-bing/actions/workflows/ci.yml/badge.svg)](https://github.com/prometheus-community/pro-bing/actions/workflows/ci.yml)
+[![PkgGoDev](https://pkg.go.dev/badge/github.com/craftyhunter/pro-bing)](https://pkg.go.dev/github.com/craftyhunter/pro-bing)
+[![Build Status](https://github.com/craftyhunter/pro-bing/actions/workflows/ci.yml/badge.svg)](https://github.com/craftyhunter/pro-bing/actions/workflows/ci.yml)
 
 A simple but powerful ICMP echo (ping) library for Go, inspired by
 [go-ping](https://github.com/go-ping/ping) & [go-fastping](https://github.com/tatsushid/go-fastping).
@@ -69,18 +69,18 @@ in which case it calls the `OnDuplicateRecv` callback. When it's
 finished, it calls the `OnFinish` callback.
 
 For a full ping example, see
-[cmd/ping/ping.go](https://github.com/prometheus-community/pro-bing/blob/master/cmd/ping/ping.go).
+[cmd/ping/ping.go](cmd/ping/ping.go).
 
 ## Installation
 
 ```
-go get -u github.com/prometheus-community/pro-bing
+go get github.com/craftyhunter/pro-bing
 ```
 
 To install the native Go ping executable:
 
 ```bash
-go get -u github.com/prometheus-community/pro-bing/...
+go install github.com/craftyhunter/pro-bing/cmd/ping@latest
 $GOPATH/bin/ping
 ```
 
@@ -181,7 +181,7 @@ In case you set `callFrequency` to a value X, but it can't be achieved during th
 try increasing a number of `maxConcurrentCalls`. Moreover, your callbacks might directly influence an execution
 performance.
 
-For a full documentation, please refer to the generated [doc](https://pkg.go.dev/github.com/prometheus-community/pro-bing).
+For a full documentation, please refer to the generated [doc](https://pkg.go.dev/github.com/craftyhunter/pro-bing).
 
 ## Maintainers and Getting Help:
 
