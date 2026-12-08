@@ -764,6 +764,7 @@ func TestRunLoopSendErrors(t *testing.T) {
 		wantLog       string
 	}{
 		{name: "no buffers on first packet", writes: []error{noBuffers}, wantErr: syscall.ENOBUFS},
+		{name: "no buffers on next packet", writes: []error{nil, noBuffers}, wantErr: syscall.ENOBUFS, wantSent: 1},
 		{name: "broadcast retry succeeds", writes: []error{denied, nil}, wantBroadcast: 1, wantSent: 1, wantLog: retryLog},
 		{name: "broadcast retry denied", writes: []error{denied, denied}, wantBroadcast: 1, wantErr: syscall.EACCES, wantLog: retryLog},
 		{
