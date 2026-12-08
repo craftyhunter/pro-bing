@@ -535,7 +535,7 @@ func (p *Pinger) Run() error {
 }
 
 // RunWithContext runs the pinger with a context. This is a blocking function that will exit when it's
-// done or if the context is canceled. If Count or Interval are not specified, it will run continuously until
+// done, a packet cannot be sent, or the context is canceled. If Count or Interval are not specified, it will run continuously until
 // it is interrupted.
 func (p *Pinger) RunWithContext(ctx context.Context) error {
 	var conn packetConn
@@ -670,10 +670,8 @@ func (p *Pinger) runLoop(
 				interval.Stop()
 				continue
 			}
-			err := p.sendICMP(conn)
-			if err != nil {
-				// FIXME: this logs as FATAL but continues
-				logger.Fatalf("sending packet: %s", err)
+			if err := p.sendICMP(conn); err != nil {
+				return err
 			}
 		}
 		if p.Count > 0 && p.PacketsRecv >= p.Count {
