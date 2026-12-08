@@ -504,6 +504,34 @@ func TestSetInterfaceName(t *testing.T) {
 	err := pinger.Run()
 	if runtime.GOOS == "linux" {
 		AssertNoError(t, err)
+		lo, err := net.InterfaceByName("lo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range []string{"127.0.0.1", "::1"} {
+			t.Run(target, func(t *testing.T) {
+				probe, err := NewPinger(target)
+				AssertNoError(t, err)
+				conn, err := probe.listen()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close()
+				conn.SetTTL(probe.TTL)
+				conn.SetIfIndex(lo.Index)
+				AssertNoError(t, conn.SetFlagTTL())
+				for _, index := range []int{lo.Index, lo.Index + 1, 0} {
+					// Send through loopback independently of the selected receive interface.
+					conn.SetIfIndex(0)
+					AssertNoError(t, probe.sendICMP(conn))
+					conn.SetIfIndex(index)
+					AssertNoError(t, conn.SetReadDeadline(time.Now().Add(time.Second)))
+					n, _, _, err := conn.ReadFrom(make([]byte, 128))
+					AssertNoError(t, err)
+					AssertEquals(t, index == 0 || index == lo.Index, n > 0)
+				}
+			})
+		}
 	} else {
 		AssertError(t, err, "other platforms unsupport this feature")
 	}

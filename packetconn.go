@@ -26,6 +26,7 @@ import (
 type packetConn interface {
 	Close() error
 	ICMPRequestType() icmp.Type
+	// ReadFrom returns zero bytes when it discards a packet from another interface.
 	ReadFrom(b []byte) (n int, ttl int, src net.Addr, err error)
 	SetFlagTTL() error
 	SetReadDeadline(t time.Time) error
@@ -72,6 +73,9 @@ type icmpv4Conn struct {
 }
 
 func (c *icmpv4Conn) SetFlagTTL() error {
+	if c.ifIndex != 0 {
+		return c.c.IPv4PacketConn().SetControlMessage(ipv4.FlagTTL|ipv4.FlagInterface, true)
+	}
 	err := c.c.IPv4PacketConn().SetControlMessage(ipv4.FlagTTL, true)
 	if runtime.GOOS == "windows" {
 		return nil
@@ -86,6 +90,9 @@ func (c *icmpv4Conn) SetTrafficClass(tclass uint8) error {
 func (c *icmpv4Conn) ReadFrom(b []byte) (int, int, net.Addr, error) {
 	ttl := -1
 	n, cm, src, err := c.c.IPv4PacketConn().ReadFrom(b)
+	if err == nil && c.ifIndex != 0 && (cm == nil || cm.IfIndex != c.ifIndex) {
+		return 0, -1, nil, nil
+	}
 	if cm != nil {
 		ttl = cm.TTL
 	}
@@ -99,9 +106,6 @@ func (c *icmpv4Conn) WriteTo(b []byte, dst net.Addr) (int, error) {
 	var cm *ipv4.ControlMessage
 	if 1 <= c.ifIndex {
 		// c.ifIndex == 0 if not set interface
-		if err := c.c.IPv4PacketConn().SetControlMessage(ipv4.FlagInterface, true); err != nil {
-			return 0, err
-		}
 		cm = &ipv4.ControlMessage{IfIndex: c.ifIndex}
 	}
 
@@ -124,6 +128,9 @@ type icmpV6Conn struct {
 }
 
 func (c *icmpV6Conn) SetFlagTTL() error {
+	if c.ifIndex != 0 {
+		return c.c.IPv6PacketConn().SetControlMessage(ipv6.FlagHopLimit|ipv6.FlagInterface, true)
+	}
 	err := c.c.IPv6PacketConn().SetControlMessage(ipv6.FlagHopLimit, true)
 	if runtime.GOOS == "windows" {
 		return nil
@@ -138,6 +145,9 @@ func (c *icmpV6Conn) SetTrafficClass(tclass uint8) error {
 func (c *icmpV6Conn) ReadFrom(b []byte) (int, int, net.Addr, error) {
 	ttl := -1
 	n, cm, src, err := c.c.IPv6PacketConn().ReadFrom(b)
+	if err == nil && c.ifIndex != 0 && (cm == nil || cm.IfIndex != c.ifIndex) {
+		return 0, -1, nil, nil
+	}
 	if cm != nil {
 		ttl = cm.HopLimit
 	}
@@ -151,9 +161,6 @@ func (c *icmpV6Conn) WriteTo(b []byte, dst net.Addr) (int, error) {
 	var cm *ipv6.ControlMessage
 	if 1 <= c.ifIndex {
 		// c.ifIndex == 0 if not set interface
-		if err := c.c.IPv6PacketConn().SetControlMessage(ipv6.FlagInterface, true); err != nil {
-			return 0, err
-		}
 		cm = &ipv6.ControlMessage{IfIndex: c.ifIndex}
 	}
 
