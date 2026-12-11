@@ -59,6 +59,7 @@ func main() {
 	ttl := flag.Int("l", 64, "TTL")
 	iface := flag.String("I", "", "interface name")
 	tclass := flag.Int("Q", 192, "Set Quality of Service related bits in ICMP datagrams (DSCP + ECN bits). Only decimal number supported")
+	icmpID := flag.Bool("icmp-id", false, "track a finite raw ICMP series by identifier and allow a zero-byte payload (Linux)")
 	privileged := flag.Bool("privileged", false, "")
 	flag.Usage = func() {
 		out := flag.CommandLine.Output()
@@ -107,6 +108,7 @@ func main() {
 
 	pinger.Count = *count
 	pinger.Size = *size
+	pinger.UseICMPID = *icmpID
 	pinger.Interval = *interval
 	pinger.Timeout = *timeout
 	pinger.TTL = *ttl
