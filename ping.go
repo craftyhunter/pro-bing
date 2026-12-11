@@ -817,6 +817,9 @@ func (p *Pinger) recvICMP(
 				}
 				return err
 			}
+			if n == 0 {
+				continue
+			}
 
 			pkt := &packet{bytes: bytes, nbytes: n, ttl: ttl, addr: addr}
 			if p.UseICMPID {
