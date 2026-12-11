@@ -71,6 +71,27 @@ finished, it calls the `OnFinish` callback.
 For a full ping example, see
 [cmd/ping/ping.go](cmd/ping/ping.go).
 
+### Empty ICMP payloads on Linux
+
+For a finite raw ICMP series, enable identifier tracking before calling `Run`:
+
+```go
+pinger.SetPrivileged(true)
+pinger.UseICMPID = true
+pinger.Size = 0
+pinger.Count = 10
+```
+
+This sends an 8-byte ICMP Echo Request. RTT is measured locally. The equivalent
+CLI options are `--privileged --icmp-id -s 0 -c 10`. The mode supports a single
+unicast destination and 1 to 65,536 requests per run, so sequence numbers never
+repeat. The default mode still requires at least 24 payload bytes.
+
+Concurrent identifier-tracked runs in this process reserve distinct IDs. An ID
+remains reserved for one minute after a run ends to discard late replies.
+`SetID` requests an exact ID and the run fails if it is reserved. Other processes
+and previous instances of this process have independent ID assignments.
+
 ## Installation
 
 ```

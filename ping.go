@@ -216,6 +216,11 @@ type Pinger struct {
 	// Size of packet being sent
 	Size int
 
+	// UseICMPID tracks replies by ICMP identifier and sequence, keeping send times
+	// in memory. It permits Size=0 on Linux for privileged unicast pings with
+	// Count between 1 and 65536. Configure before Run.
+	UseICMPID bool
+
 	// Tracker: Used to uniquely identify packets - Deprecated
 	Tracker uint64
 
@@ -241,9 +246,11 @@ type Pinger struct {
 	// trackerUUIDs is the list of UUIDs being used for sending packets.
 	trackerUUIDs []uuid.UUID
 
-	ipv4     bool
-	id       int
-	sequence int
+	ipv4       bool
+	id         int
+	sequence   int
+	explicitID bool
+	idProbes   []idProbe
 	// awaitingSequences are in-flight sequence numbers we keep track of to help remove duplicate receipts
 	awaitingSequences map[uuid.UUID]map[int]struct{}
 	// network is one of "ip", "ip4", or "ip6".
@@ -260,10 +267,11 @@ type Pinger struct {
 }
 
 type packet struct {
-	bytes  []byte
-	nbytes int
-	ttl    int
-	addr   net.Addr
+	receivedAt time.Time
+	bytes      []byte
+	nbytes     int
+	ttl        int
+	addr       net.Addr
 }
 
 // Packet represents a received and processed ICMP echo packet.
@@ -490,13 +498,19 @@ func (p *Pinger) SetLogger(logger Logger) {
 	p.logger = logger
 }
 
-// SetID sets the ICMP identifier.
+// SetID sets the ICMP identifier before Run. With UseICMPID, Run returns an
+// error if another run has reserved this ID.
 func (p *Pinger) SetID(id int) {
+	p.lock.Lock()
+	defer p.lock.Unlock()
 	p.id = id
+	p.explicitID = true
 }
 
 // ID returns the ICMP identifier.
 func (p *Pinger) ID() int {
+	p.lock.Lock()
+	defer p.lock.Unlock()
 	return p.id
 }
 
@@ -540,7 +554,7 @@ func (p *Pinger) Run() error {
 func (p *Pinger) RunWithContext(ctx context.Context) error {
 	var conn packetConn
 	var err error
-	if p.Size < timeSliceLength+trackerLength {
+	if !p.UseICMPID && p.Size < timeSliceLength+trackerLength {
 		return fmt.Errorf("size %d is less than minimum required size %d", p.Size, timeSliceLength+trackerLength)
 	}
 	if p.ipaddr == nil {
@@ -548,6 +562,15 @@ func (p *Pinger) RunWithContext(ctx context.Context) error {
 	}
 	if err != nil {
 		return err
+	}
+	if p.UseICMPID {
+		if err := p.reserveID(); err != nil {
+			return err
+		}
+		defer func() {
+			_pingIDs.release(p.id)
+			p.idProbes = nil
+		}()
 	}
 	if conn, err = p.listen(); err != nil {
 		return err
@@ -763,6 +786,14 @@ func (p *Pinger) recvICMP(
 		offset = 20
 	}
 
+	if p.UseICMPID {
+		// One extra byte distinguishes an oversized reply from an exact fit.
+		offset++
+		if p.ipv4 {
+			const maxIPv4Options = 40
+			offset += maxIPv4Options
+		}
+	}
 	for {
 		select {
 		case <-p.done:
@@ -787,10 +818,14 @@ func (p *Pinger) recvICMP(
 				return err
 			}
 
+			pkt := &packet{bytes: bytes, nbytes: n, ttl: ttl, addr: addr}
+			if p.UseICMPID {
+				pkt.receivedAt = time.Now()
+			}
 			select {
 			case <-p.done:
 				return nil
-			case recv <- &packet{bytes: bytes, nbytes: n, ttl: ttl, addr: addr}:
+			case recv <- pkt:
 			}
 		}
 	}
@@ -817,18 +852,24 @@ func (p *Pinger) getCurrentTrackerUUID() uuid.UUID {
 
 func (p *Pinger) processPacket(recv *packet) error {
 	receivedAt := time.Now()
+	data := recv.bytes[:recv.nbytes]
 	var proto int
 	if p.ipv4 {
 		proto = protocolICMP
 		// Workaround for https://github.com/golang/go/issues/47369
-		recv.nbytes = stripIPv4Header(recv.nbytes, recv.bytes)
+		recv.nbytes = stripIPv4Header(recv.nbytes, data)
+		data = data[:recv.nbytes]
 	} else {
 		proto = protocolIPv6ICMP
 	}
 
+	if p.UseICMPID && len(data) != 8+p.Size {
+		return nil
+	}
+
 	var m *icmp.Message
 	var err error
-	if m, err = icmp.ParseMessage(proto, recv.bytes); err != nil {
+	if m, err = icmp.ParseMessage(proto, data); err != nil {
 		return fmt.Errorf("error parsing icmp message: %w", err)
 	}
 
@@ -837,8 +878,12 @@ func (p *Pinger) processPacket(recv *packet) error {
 		return nil
 	}
 
-	// If initial ip is a broadcast ip, ping responses will come from machines' in the
-	// subnet, thus ip will differ. Below gets real ip from received package.
+	if p.UseICMPID {
+		p.processIDReply(m, recv)
+		return nil
+	}
+
+	// Broadcast replies can come from different addresses on the subnet.
 	var realIP *net.IPAddr
 
 	switch v := recv.addr.(type) {
@@ -909,20 +954,21 @@ func (p *Pinger) sendICMP(conn packetConn) error {
 		dst = &net.UDPAddr{IP: p.ipaddr.IP, Zone: p.ipaddr.Zone}
 	}
 
-	currentUUID := p.getCurrentTrackerUUID()
-	uuidEncoded, err := currentUUID.MarshalBinary()
-	if err != nil {
-		return fmt.Errorf("unable to marshal UUID binary: %w", err)
-	}
-	t := append(timeToBytes(time.Now()), uuidEncoded...)
-	if remainSize := p.Size - timeSliceLength - trackerLength; remainSize > 0 {
-		t = append(t, bytes.Repeat([]byte{1}, remainSize)...)
+	var data []byte
+	if p.UseICMPID {
+		data = make([]byte, p.Size)
+	} else {
+		currentUUID := p.getCurrentTrackerUUID()
+		data = append(timeToBytes(time.Now()), currentUUID[:]...)
+		if remainSize := p.Size - len(data); remainSize > 0 {
+			data = append(data, bytes.Repeat([]byte{1}, remainSize)...)
+		}
 	}
 
 	body := &icmp.Echo{
 		ID:   p.id,
 		Seq:  p.sequence,
-		Data: t,
+		Data: data,
 	}
 
 	msg := &icmp.Message{
@@ -936,8 +982,12 @@ func (p *Pinger) sendICMP(conn packetConn) error {
 		return err
 	}
 
+	var sentAt time.Time
+	if p.UseICMPID {
+		sentAt = time.Now()
+	}
 	_, err = conn.WriteTo(msgBytes, dst)
-	if runtime.GOOS == "linux" && p.ipv4 && errors.Is(err, syscall.EACCES) {
+	if !p.UseICMPID && runtime.GOOS == "linux" && p.ipv4 && errors.Is(err, syscall.EACCES) {
 		// Linux requires SO_BROADCAST for IPv4 broadcasts. EACCES can also be
 		// permanent, so retry only once after enabling the option.
 		if broadcastErr := conn.SetBroadcastFlag(); broadcastErr != nil {
@@ -972,12 +1022,16 @@ func (p *Pinger) sendICMP(conn packetConn) error {
 		p.OnSend(outPkt)
 	}
 	// mark this sequence as in-flight
-	p.awaitingSequences[currentUUID][p.sequence] = struct{}{}
+	if p.UseICMPID {
+		p.idProbes = append(p.idProbes, idProbe{sentAt: sentAt})
+	} else {
+		p.awaitingSequences[p.getCurrentTrackerUUID()][p.sequence] = struct{}{}
+	}
 	p.statsMu.Lock()
 	p.PacketsSent++
 	p.statsMu.Unlock()
 	p.sequence++
-	if p.sequence > 65535 {
+	if !p.UseICMPID && p.sequence > 65535 {
 		newUUID := uuid.New()
 		p.trackerUUIDs = append(p.trackerUUIDs, newUUID)
 		p.awaitingSequences[newUUID] = make(map[int]struct{})
